@@ -113,3 +113,19 @@ Jboss实现了自己的类装载器UnifiedClassLoader3，它继承了标准的ja
 
 ## 类加载器层面的依赖修复
 
+### 集成设计
+
+我们仍然选择JBossAS 5.1进行类加载器层的依赖修复技术的集成。这次的依赖修复是在类加载器层面，依赖关系将在加载过程中获得。从应用服务器层上的依赖修复过程中，我们可以将部署过程进行动态管理方式的扩展，并引入新的具有依赖管理功能的类加载器。
+
+### 集成实现
+
+* 需要修改的源码
+    jboss-deployers-impl.jar中org.jboss.deployers.plugins.deployers下的DeployersImpl.java
+    jboss-classloader.jar中的org.jboss.classloader.spi.base下的BaseClassLoader.java
+
+* 类加载器
+    JBossAS 5.1.0中，负责对部署单元加载的类加载器名为BaseClassLoader。类加载器层面上的依赖修复需要类加载器对依赖进行管理，换句话说，在类加载的过程中需要构建依赖关系图。在这个类加载器中，我们需要增加两个重要的数据结构：reverseDepList和dependencyClassMap。其中，reverseDepList记录了当前的类加载器被哪些类加载器所依赖，类似于在应用服务器层面上依赖修复技术中的反向依赖映射表。同理，dependencyClassMap是一个Map，它的Key是String类型的类名称，Value是BaseClassLoader类型的该类所依赖的类加载器。由于类之间的引用关系，需要其它模块的类加载器的辅助加载，我们通过dependencyClassMap来记录当前的类中所依赖的其它类加载器。
+
+* 部署流程
+    JBossAS 5.1.0的部署流程主要是由DeployerImpl类实现的，这个类的process方法就是部署的主要过程。在依赖修复技术中，依赖由类加载器来维护，但是我们需要部署流程的某一阶段触发重新部署达到修复的目的。根据部署规范，部署是一个典型的三段过程：配置阶段、分发阶段和执行阶段。部署单元的上下文环境在配置阶段中被创建，并且在重部署过程中它们的上下文环境没有发生改变。分发阶段用来负责装载模块并加载类。我们可以在分发阶段前使用原有的上下文环境信息，仅仅更新它的模块类加载器。所以，在修复依赖的重部署过程中节省了创建并设置部署单元环境上下文的时间。在部署流程的扩展上，我们使用classLoaderContextMap 来记录类加载器和部署单元环境上下文
+的映射关系，使用reconstructionSet来获得所有受到更新影响的部署单元。最后在process方法的配置阶段之后分发阶段之前，执行依赖模块的更新类加载器并重部署的过程。
